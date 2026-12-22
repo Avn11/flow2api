@@ -1,0 +1,25 @@
+version: '3.8'
+
+# Бесплатный вариант: капча решается локальным headless Chromium (captcha_method = "browser").
+# Запуск из корня репозитория:
+#   docker compose -f deploy/free-captcha/docker-compose.free.yml up -d --build
+services:
+  flow2api:
+    init: true
+    build:
+      context: ../..
+      dockerfile: deploy/free-captcha/Dockerfile.headless
+    image: flow2api:free-headless
+    container_name: flow2api-free
+    ports:
+      # Только localhost. Наружу — через Cloudflare Tunnel / SSH-проброс / Caddy.
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - ../../data:/app/data
+      - ../../tmp:/app/tmp
+      - ../../config/setting.toml:/app/config/setting.toml
+    environment:
+      - PYTHONUNBUFFERED=1
+    # Chromium не любит маленький /dev/shm
+    shm_size: "2gb"
+    restart: unless-stopped

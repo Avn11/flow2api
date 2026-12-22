@@ -1,0 +1,28 @@
+# Headless Chromium image for the free (local browser) captcha mode.
+# Based on upstream Dockerfile.headed, but without Xvfb/Fluxbox: Playwright runs
+# Chromium in headless mode (`browser_headless = true` in config/setting.toml).
+FROM python:3.11-slim
+
+WORKDIR /app
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PLAYWRIGHT_BROWSERS_PATH=0 \
+    PERSONAL_BROWSER_HEADLESS=1
+
+COPY requirements.txt ./
+RUN pip install --no-cache-dir --root-user-action=ignore -r requirements.txt
+
+# Chromium for reCAPTCHA harvesting (browser / personal captcha modes).
+# CI builds can skip the download with --build-arg INSTALL_PLAYWRIGHT_BROWSERS=false
+ARG INSTALL_PLAYWRIGHT_BROWSERS=true
+RUN if [ "$INSTALL_PLAYWRIGHT_BROWSERS" = "true" ]; then \
+        OPENSSL_armcap=0 NODE_OPTIONS="--jitless" python -m playwright install --with-deps chromium \
+        && rm -rf /var/lib/apt/lists/*; \
+    fi
+
+COPY . .
+
+EXPOSE 8000
+
+CMD ["python", "main.py"]
