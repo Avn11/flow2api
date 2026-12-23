@@ -702,8 +702,13 @@ class _FlowClientBase(FlowFrontendMixin):
         redact_sensitive_logs: bool = False,
         impersonate: str = "chrome",
         cookie_jar: Optional[CookieJar] = None,
+        response_headers_out: Optional[Dict[str, str]] = None,
     ) -> str:
-        """执行原始文本请求（如 SSE），返回响应文本。"""
+        """执行原始文本请求（如 SSE），返回响应文本。
+
+        response_headers_out: when given, receives the response headers with
+        lower-cased names (resumable uploads read X-Goog-Upload-URL from it).
+        """
         fingerprint = self._request_fingerprint_ctx.get()
 
         proxy_url = None
@@ -891,6 +896,11 @@ class _FlowClientBase(FlowFrontendMixin):
                     updater = getattr(self, "_update_flow_cookie_jar", None)
                     if updater is not None:
                         updater(cookie_jar, response)
+
+                if response_headers_out is not None:
+                    response_headers_out.update(
+                        {str(k).lower(): str(v) for k, v in response.headers.items()}
+                    )
 
                 duration_ms = (time.time() - start_time) * 1000
                 response_text = response.text
@@ -1554,7 +1564,15 @@ class _FlowClientBase(FlowFrontendMixin):
 
     # ========== 媒体获取 (使用AT) ==========
 
-    async def get_media(self, at: str, media_name: str) -> dict:
+    async def get_media(
+        self,
+        at: str,
+        media_name: str,
+        google_cookies: Optional[str] = None,
+        token_id: Optional[int] = None,
+        project_id: Optional[str] = None,
+        operation_id: Optional[str] = None,
+    ) -> dict:
         """获取媒体内容 (视频返回base64编码数据)
 
         Google 的 batchCheckAsyncVideoGenerationStatus 接口在视频生成成功后
@@ -1840,6 +1858,7 @@ class _FlowClientBase(FlowFrontendMixin):
         token_image_concurrency: Optional[int] = None,
         progress_callback: Optional[Callable[[str, int], Awaitable[None]]] = None,
         google_cookies: Optional[str] = None,
+        image_count: int = 1,
     ) -> tuple[dict, str, Dict[str, Any]]:
         """生成图片(同步返回)
 
@@ -1961,21 +1980,25 @@ class _FlowClientBase(FlowFrontendMixin):
                 "tool": "PINHOLE",
             }
 
+            count = self._normalize_image_count(image_count)
             # 新版图片接口使用结构化提示词 + new media 开关
-            request_data = {
-                "clientContext": client_context,
-                "seed": random.randint(1, 999999),
-                "imageModelName": model_name,
-                "imageAspectRatio": aspect_ratio,
-                "structuredPrompt": {"parts": [{"text": prompt}]},
-                "imageInputs": image_inputs or [],
-            }
+            requests_payload = [
+                {
+                    "clientContext": client_context,
+                    "seed": random.randint(1, 999999),
+                    "imageModelName": model_name,
+                    "imageAspectRatio": aspect_ratio,
+                    "structuredPrompt": {"parts": [{"text": prompt}]},
+                    "imageInputs": image_inputs or [],
+                }
+                for _ in range(count)
+            ]
 
             json_data = {
                 "clientContext": client_context,
                 "mediaGenerationContext": {"batchId": str(uuid.uuid4())},
                 "useNewMedia": True,
-                "requests": [request_data],
+                "requests": requests_payload,
             }
 
             try:
@@ -1989,14 +2012,18 @@ class _FlowClientBase(FlowFrontendMixin):
                             aspect_ratio=aspect_ratio,
                             recaptcha_token=recaptcha_token,
                             session_id=str(uuid.uuid4()).upper(),
+                            image_count=count,
                         ),
                         cookie_header="",
                         timeout=max(config.flow_image_request_timeout, 90),
                         project_id=project_id,
                         cookie_storage=frontend_cookie_storage,
                     )
-                    result = self._normalize_frontend_image_generation_response(
-                        frontend_payload
+                    result = await self._resolve_frontend_image_generation_response(
+                        frontend_payload,
+                        google_cookies=frontend_cookie_storage,
+                        token_id=token_id,
+                        project_id=project_id,
                     )
                 else:
                     result = await self._make_image_generation_request(
@@ -2023,6 +2050,8 @@ class _FlowClientBase(FlowFrontendMixin):
                 )
                 perf_trace["generation_attempts"].append(attempt_trace)
                 if frontend_cookie_storage:
+                    if self._is_frontend_auth_error(e):
+                        raise
                     debug_logger.log_warning(
                         "[IMAGE] Flow frontend RPC failed; falling back to the legacy "
                         f"generation endpoint: {e}"
