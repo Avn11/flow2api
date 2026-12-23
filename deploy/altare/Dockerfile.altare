@@ -1,0 +1,28 @@
+# Flow2API image for Altare Docker Apps — free captcha variant.
+# Headless Chromium is installed for captcha_method=browser (no Xvfb needed).
+FROM python:3.11-slim
+
+WORKDIR /app
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PLAYWRIGHT_BROWSERS_PATH=0 \
+    PERSONAL_BROWSER_HEADLESS=1
+
+COPY requirements.txt ./
+RUN pip install --no-cache-dir --root-user-action=ignore -r requirements.txt
+
+ARG INSTALL_PLAYWRIGHT_BROWSERS=true
+RUN if [ "$INSTALL_PLAYWRIGHT_BROWSERS" = "true" ]; then \
+        OPENSSL_armcap=0 NODE_OPTIONS="--jitless" python -m playwright install --with-deps chromium \
+        && rm -rf /var/lib/apt/lists/*; \
+    fi
+
+COPY . .
+COPY deploy/altare/entrypoint.sh /usr/local/bin/flow2api-entrypoint.sh
+RUN sed -i 's/\r$//' /usr/local/bin/flow2api-entrypoint.sh \
+    && chmod +x /usr/local/bin/flow2api-entrypoint.sh
+
+EXPOSE 8000
+
+CMD ["/usr/local/bin/flow2api-entrypoint.sh"]
