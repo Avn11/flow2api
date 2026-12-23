@@ -3,9 +3,9 @@
     'use strict';
 
     const storageKey = 'flow2api.language';
-    const supported = ['zh-CN', 'en'];
-    const messages = { 'zh-CN': Object.create(null), en: Object.create(null) };
-    const errorMessages = { 'zh-CN': Object.create(null), en: Object.create(null) };
+    const supported = ['zh-CN', 'en', 'ru'];
+    const messages = { 'zh-CN': Object.create(null), en: Object.create(null), ru: Object.create(null) };
+    const errorMessages = { 'zh-CN': Object.create(null), en: Object.create(null), ru: Object.create(null) };
     const bindings = new WeakMap();
     const messageBindings = new WeakMap();
     const errorBindings = new WeakMap();
@@ -18,6 +18,7 @@
         const value = String(language || '').toLowerCase();
         if (/^zh(?:-|$)/.test(value)) return 'zh-CN';
         if (/^en(?:-|$)/.test(value)) return 'en';
+        if (/^ru(?:-|$)/.test(value)) return 'ru';
         return null;
     }
 
@@ -41,16 +42,26 @@
             Object.prototype.hasOwnProperty.call(params, key) ? String(params[key]) : match);
     }
 
+    function pick(catalog, text) {
+        if (!catalog) return undefined;
+        const direct = catalog[locale] && catalog[locale][text];
+        if (direct !== undefined) return direct;
+        // Russian lives on top of the English catalog: prefer English over Chinese for missing keys.
+        if (locale === 'ru' && catalog.en && catalog.en[text] !== undefined) return catalog.en[text];
+        if (catalog['zh-CN'] && catalog['zh-CN'][text] !== undefined) return catalog['zh-CN'][text];
+        return undefined;
+    }
+
     function t(source, params = {}) {
         const text = String(source ?? '');
-        const translated = messages[locale][text] ?? messages['zh-CN'][text] ?? text;
+        const translated = pick(messages, text) ?? text;
         return interpolate(translated, params);
     }
 
     function indexMessages(catalog, aliasMap) {
         const variants = [];
         for (const source of Object.keys(catalog['zh-CN'])) {
-            for (const text of new Set([source, catalog['zh-CN'][source], catalog.en[source]])) {
+            for (const text of new Set([source, catalog['zh-CN'][source], catalog.en[source], catalog.ru && catalog.ru[source]])) {
                 if (typeof text !== 'string') continue;
                 if (/\{\w+\}/.test(text)) variants.push({ source, text });
                 else if (!aliasMap.has(text)) aliasMap.set(text, source);
@@ -74,7 +85,7 @@
 
     function translateKnown(message, catalog, aliasMap, matchers, depth = 0) {
         const text = String(message ?? '');
-        const translate = (source, params = {}) => interpolate(catalog[locale][source] ?? catalog['zh-CN'][source] ?? source, params);
+        const translate = (source, params = {}) => interpolate(pick(catalog, source) ?? source, params);
         if (Object.prototype.hasOwnProperty.call(catalog[locale], text)) return translate(text);
         if (aliasMap.has(text)) return translate(aliasMap.get(text));
         if (text.length > 8192) return text;
